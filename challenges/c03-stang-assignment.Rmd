@@ -74,7 +74,8 @@ df_stang_long <-
     cols = c(-thick, -alloy)
   ) %>%
   mutate(angle = as.integer(angle)) %>%
-  filter(E > 0) # changed this from "filter(E > 0, nu > 0)" as part of revision
+  # changed this from "filter(E > 0)" as part of the second revision
+  filter(E > 0, nu > 0)
 
 df_stang_long
 ```
@@ -82,8 +83,10 @@ df_stang_long
 **Comments for revision**:
 
 - The last row of the raw data has -1 for both E_45 and nu_45. Since both values in that row are -1, it is most likely a placeholder for a missing measurement.
-- E measures how stiff a plate is so it has to be positive. An E of 0 would mean the plate has no stiffness at all and a negative E is impossible so any E of 0 or below is invalid and is removed by filter(E > 0).
-- I changed the filter from filter(E > 0, nu > 0) to filter(E > 0) because Poisson's ratio can be 0 or even negative for some materials so a low nu would be uncommon but still possible. Filtering on nu would have treated a nu of 0 as invalid. The only nu at or below 0 in this data is the -1 in the row that the E filter already removes so the result is still the same 26 rows.
+- E measures how stiff a plate is so it has to be positive. An E of 0 would mean the plate has no stiffness at all and a negative E is impossible. Any E of 0 or below is invalid and is removed by filter(E > 0, nu > 0).
+- In my second revision I changed the filter from filter(E > 0) back to filter(E > 0, nu > 0). It now removes values of 0 or below for both E and nu. My first revision kept nu values of 0 or below because Poisson's ratio can be negative for some materials. That went against my point that the -1 is a placeholder for a missing measurement and not a real measurement.
+- The real nu values in this data go from 0.310 to 0.331 in the q2 summary. A nu of 0 or below would not be a real measurement for these plates. It would be a placeholder like the -1.
+- Before, I only got rid of the nu placeholder because it was in the same row as the E placeholder. I could only check that by looking at this small dataset by hand. In a larger dataset a placeholder could show up in nu without one in E. Filtering on both E and nu removes it either way. The result is still 26 rows, which matches the q1 tests.
 
 Use the following tests to check your work.
 
