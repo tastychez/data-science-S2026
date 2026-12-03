@@ -1,7 +1,7 @@
 ---
 title: "Massachusetts Highway Stops"
-author: "(Your name here)"
-date: 2020-
+author: "Hong Zhang"
+date: 2026-11-30
 output:
   github_document:
     toc: true
@@ -37,6 +37,7 @@ Make sure to commit both the challenge report (`report.md` file) and supporting 
 
 ```{r setup}
 library(tidyverse)
+library(modelr)
 library(broom)
 ```
 
@@ -49,7 +50,7 @@ library(broom)
 
 ```{r q1-task}
 ## TODO: Download the data, move to your data folder, and load it
-filename <- NA_character_
+filename <- "./data/yg821jf8611_ma_statewide_2020_04_01.rds"
 df_data <- readRDS(filename)
 ```
 
@@ -58,12 +59,21 @@ df_data <- readRDS(filename)
 
 ### __q2__ Do your "first checks" on the dataset. What are the basic facts about this dataset?
 
+```{r q2-task}
+df_data %>% glimpse()
+df_data %>% summary()
+```
 
 **Observations**:
 
 - What are the basic facts about this dataset?
-- (Your responses here)
-- ...
+  - The data has 3,416,238 rows and 24 columns. Each row is one stop by the Massachusetts State Police.
+  - The summary shows the stops go from 2007-01-01 to 2015-12-31. The `type` column is `vehicular` for every stop and `pedestrian` has 0. These are all traffic stops.
+  - The summary shows `arrest_made` is TRUE for 92,019 stops and FALSE for 3,323,303, with 916 NAs. Only about 2.7% of the stops with a record ended in an arrest.
+  - Most stops have a white subject. The summary shows 2,529,780 white, 351,610 black, 338,317 hispanic, 166,842 asian/pacific islander, 17,017 unknown, and 11,008 other, with 1,664 NAs.
+  - The summary shows 2,362,238 male and 1,038,377 female subjects, with 15,623 NAs.
+  - `subject_age` goes from 10 to 94 with a median of 34. It has 158,006 NAs, the most of the subject columns. An age of 10 is very young for a driver, which makes me think the youngest ages might be entry errors. I come back to this in q5.
+  - `search_conducted` is TRUE for 55,730 stops. `contraband_found`, `contraband_drugs`, `contraband_weapons`, and `contraband_other` each have 3,360,508 NAs, which is exactly the number of stops where `search_conducted` is FALSE. This suggests these columns are only filled in when the car was searched. I check this row by row for `contraband_found` in q8. `contraband_alcohol` has no NAs. It is filled in for every stop, searched or not.
 
 Note that we have both a `subject_race` and `race_Raw` column. There are a few possibilities as to what `race_Raw` represents:
 
@@ -76,14 +86,25 @@ Let's try to distinguish between these two possibilities.
 
 ```{r q3-task}
 ## TODO: Determine the factor levels for subject_race and raw_Race
+df_data %>%
+  pull(subject_race) %>%
+  levels()
+
+# raw_Race is a character column, so count its values instead
+df_data %>%
+  count(raw_Race)
 ```
 
 **Observations**:
 
 - What are the unique values for `subject_race`?
+  - `subject_race` is a factor with six levels, "asian/pacific islander", "black", "hispanic", "white", "other", and "unknown". The summary in q2 also shows 1,664 NAs.
 - What are the unique values for `raw_Race`?
+  - `raw_Race` is a character column instead of a factor, which means it has no factor levels. The count table shows eight values plus NA. They are "A", "American Indian or Alaskan Native", "Asian or Pacific Islander", "Black", "Hispanic", "Middle Eastern or East Indian (South Asian)", "None - for no operator present citations only", and "White".
 - What is the overlap between the two sets?
+  - White, Black, Hispanic, and Asian or Pacific Islander are in both sets. They start with capital letters in `raw_Race`. "Asian or Pacific Islander" also uses "or" in place of the slash.
 - What is the difference between the two sets?
+  - `raw_Race` has more detailed groups. It has "Middle Eastern or East Indian (South Asian)", "American Indian or Alaskan Native", "None - for no operator present citations only", and "A", which are not in `subject_race`. `subject_race` has "other" and "unknown", which are not in `raw_Race`.
 
 ### __q4__ Check whether `subject_race` and `raw_Race` match for a large fraction of cases. Which of the two hypotheses above is most likely, based on your results?
 
@@ -91,6 +112,11 @@ Let's try to distinguish between these two possibilities.
 
 ```{r q4-task}
 ## TODO: Devise your own way to test the hypothesis posed above.
+# count every combination of the two columns
+df_data %>%
+  count(subject_race, raw_Race) %>%
+  mutate(percent = 100 * n / sum(n)) %>%
+  knitr::kable(digits = 2)
 ```
 
 **Observations**
@@ -102,7 +128,11 @@ Between the two hypotheses:
 
 which is most plausible, based on your results?
 
-- (Your response here)
+- `raw_Race` being an unprocessed version of `subject_race` is most plausible.
+  - The count table shows each `raw_Race` value goes with only one `subject_race` value. For example, all 351,610 "Black" rows are "black". All 2,529,780 "White" rows are "white".
+  - The rows where both columns name the same race (White, Black, Hispanic, and Asian or Pacific Islander) add up to about 97.2% of the stops in the count table. Almost all of the other 2.8% are `raw_Race` values that were put into a bigger group or renamed. "Middle Eastern or East Indian (South Asian)" goes into "asian/pacific islander", "American Indian or Alaskan Native" and "A" go into "other", and "None - for no operator present citations only" goes into "unknown". The last 0.05% are rows where both columns are NA.
+  - If `raw_Race` were the officer's race, I would expect officers of one race to stop drivers of many races. The count table would then have combinations like a "White" `raw_Race` with a "black" `subject_race`. That combination never happens.
+  - The value "None - for no operator present citations only" also describes the stop having no driver present. That value is about the subject of the stop.
 
 ## Vis
 <!-- ------------------------- -->
@@ -111,15 +141,130 @@ which is most plausible, based on your results?
 
 (Note: Create as many chunks and visuals as you need)
 
+```{r q5-age}
+# arrest rate at each age, leaving out stops with no age or no arrest record
+df_age <-
+  df_data %>%
+  filter(!is.na(arrest_made), !is.na(subject_age)) %>%
+  group_by(subject_age) %>%
+  summarize(
+    n = n(),
+    arrest_rate = mean(arrest_made)
+  )
+
+# visual 1: point size shows how many stops each age has
+df_age %>%
+  ggplot(aes(subject_age, arrest_rate)) +
+  geom_line() +
+  geom_point(aes(size = n)) +
+  labs(
+    title = "Visual 1: Arrest rate by age",
+    x = "Subject age",
+    y = "Arrest rate",
+    size = "Stops"
+  )
+```
+
+```{r q5-age-small}
+# the youngest and oldest ages, which have the fewest stops
+df_age %>%
+  filter(subject_age <= 17 | subject_age > 85)
+```
+
+```{r q5-sex}
+df_sex <-
+  df_data %>%
+  filter(!is.na(arrest_made), !is.na(subject_sex)) %>%
+  group_by(subject_sex) %>%
+  summarize(
+    n = n(),
+    arrest_rate = mean(arrest_made)
+  )
+
+df_sex
+
+# visual 2
+df_sex %>%
+  ggplot(aes(fct_reorder(subject_sex, arrest_rate), arrest_rate)) +
+  geom_col() +
+  labs(
+    title = "Visual 2: Arrest rate by sex",
+    x = "Subject sex",
+    y = "Arrest rate"
+  )
+```
+
+```{r q5-race}
+df_race <-
+  df_data %>%
+  filter(!is.na(arrest_made), !is.na(subject_race)) %>%
+  group_by(subject_race) %>%
+  summarize(
+    n = n(),
+    arrest_rate = mean(arrest_made)
+  ) %>%
+  arrange(desc(arrest_rate))
+
+df_race
+
+# visual 3
+df_race %>%
+  ggplot(aes(fct_reorder(subject_race, arrest_rate), arrest_rate)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Visual 3: Arrest rate by race",
+    x = "Subject race",
+    y = "Arrest rate"
+  )
+```
+
+```{r q5-all, fig.width = 10, message = FALSE}
+# visual 4: age and sex together within the four largest race groups
+# fig.width = 10 so the four panels side by side are wide enough to read
+df_data %>%
+  filter(
+    !is.na(arrest_made),
+    !is.na(subject_age),
+    !is.na(subject_sex),
+    subject_race %in% c("white", "black", "hispanic", "asian/pacific islander")
+  ) %>%
+  group_by(subject_race, subject_sex, subject_age) %>%
+  summarize(
+    n = n(),
+    arrest_rate = mean(arrest_made)
+  ) %>%
+  ungroup() %>%
+  # leave out ages with fewer than 500 stops so tiny groups don't add noise
+  filter(n >= 500) %>%
+  # order the panels by arrest rate, highest first
+  mutate(subject_race = fct_reorder(subject_race, -arrest_rate)) %>%
+  ggplot(aes(subject_age, arrest_rate, color = subject_sex)) +
+  geom_line() +
+  facet_grid(cols = vars(subject_race)) +
+  scale_x_continuous(breaks = seq(20, 80, by = 10)) +
+  labs(
+    title = "Visual 4: Arrest rate by age and sex within each race",
+    x = "Subject age",
+    y = "Arrest rate",
+    color = "Subject sex"
+  )
+```
 
 **Observations**:
 
 - How does `arrest_rate` tend to vary with `subject_age`?
-  - (Your response here)
+  - In Visual 1, the arrest rate goes up from about 0.02 at ages 17 and 18 to a peak of about 0.037 near age 28. After that it mostly goes down. It is below 0.01 from the late 60s on, apart from one small point above age 90.
+  - The ages under 17 jump around a lot, up to above 0.09 at age 15. The table of the youngest and oldest ages shows ages 10 to 15 each have fewer than 500 stops, compared to 17,512 at age 17. Ages this young are also unusual for drivers. I don't trust these points much. The ages above 85 jump around too. Each of them has 545 stops or fewer.
+  - Visual 4 only shows ages with at least 500 stops in each race and sex group, which is why some lines are shorter. After about age 20, the male lines in all four race groups also go up to a peak in the late 20s and then go down. In the hispanic, black, and white panels the male line starts high at the youngest age shown and drops before rising again.
 - How does `arrest_rate` tend to vary with `subject_sex`?
-  - (Your response here)
+  - Stopped men are arrested at about twice the rate of stopped women. In Visual 2 and the `df_sex` table, the arrest rate is 0.0321 for men and 0.0154 for women.
+  - In Visual 4, the male line is above the female line at most ages in all four race groups. In the white panel the lines cross a few times after age 70, where both rates are below 0.01. In the asian/pacific islander panel the female line is slightly above the male line at a couple of ages. These crossings are small and happen where the rates are low. They might just be noise. The female lines stay below about 0.035 in every panel.
 - How does `arrest_rate` tend to vary with `subject_race`?
-  - (Your response here)
+  - In Visual 3 and the `df_race` table, hispanic subjects have the highest arrest rate (0.0594), followed by black (0.0348), other (0.0282), white (0.0224), asian/pacific islander (0.0165), and unknown (0.00406). The hispanic rate is more than 2.5 times the white rate. The black rate is about 1.5 times the white rate.
+  - The other and unknown groups are much smaller, with 11,000 and 17,013 stops in the `df_race` table. The unknown group has the lowest rate. In the q4 count table every "unknown" subject has the raw value "None - for no operator present citations only". This suggests most of these stops had no driver present, which could explain the low arrest rate.
+  - In Visual 4, the hispanic male line is the highest of all the panels. Its first point is just under 0.1. After that it is above 0.08 at most ages from 26 to 34 and reaches about 0.087 near age 28. That is more than twice the white male peak of about 0.037.
+  - These are raw rates. They do not account for differences between the groups, like age, sex, or where the stops happened. The models below account for age and sex.
 
 # Modeling
 <!-- -------------------------------------------------- -->
@@ -147,9 +292,13 @@ fit_q6 %>% tidy()
 **Observations**:
 
 - Which `subject_race` levels are included in fitting the model?
-  - (Your response here)
+  - The filter keeps only "white", "black", and "hispanic". Those three levels are included.
 - Which `subject_race` levels have terms in the model?
-  - (Your response here)
+  - Only hispanic and white have terms (`subject_racehispanic` and `subject_racewhite`). Black has no term, which means black is the reference level. In the q3 levels, black is the first of the three included levels ("asian/pacific islander" comes first but is filtered out).
+  - The terms are compared to black. `subject_racehispanic` is 0.513. This means hispanic subjects have higher log-odds of arrest than black subjects of the same age and sex. `subject_racewhite` is -0.380, which means white subjects have lower log-odds of arrest than black subjects.
+- What do the other terms mean?
+  - `subject_age` is -0.0142. Older subjects have slightly lower log-odds of arrest for each extra year of age. This fits the mostly downward trend after the late 20s in Visual 1. The model uses one straight-line term for age, which means it can't show the rise from age 17 to 28 in Visual 1.
+  - `subject_sexfemale` is -0.755. Female subjects have lower log-odds of arrest than male subjects of the same age and race. This fits Visual 2.
 
 You should find that each factor in the model has a level *missing* in its set of terms. This is because R represents factors against a *reference level*: The model treats one factor level as "default", and each factor model term represents a change from that "default" behavior. For instance, the model above treats `subject_sex==male` as the reference level, so the `subject_sexfemale` term represents the *change in probability* of arrest due to a person being female (rather than male).
 
@@ -162,18 +311,74 @@ By default `glm` uses the first factor level present as the reference level. The
 ```{r q7-task}
 ## TODO: Re-fit the logistic regression, but set "white" as the reference
 ## level for subject_race
+# build the modeling data once and reuse it in q8 and q9
+df_model <-
+  df_data %>%
+  filter(
+    !is.na(arrest_made),
+    subject_race %in% c("white", "black", "hispanic")
+  ) %>%
+  mutate(subject_race = fct_relevel(subject_race, "white"))
+
+fit_q7 <-
+  glm(
+    formula = arrest_made ~ subject_age + subject_race + subject_sex,
+    data = df_model,
+    family = "binomial"
+  )
 
 fit_q7 %>% tidy()
+```
+
+```{r q7-probability}
+# turn log-odds into a probability (from the logistic regression exercise)
+inv.logit <- function(x) {
+  exp(x) / (1 + exp(x))
+}
+
+# model probability of arrest for a 34 year old, the median age in q2
+df_q7_pred <-
+  expand_grid(
+    subject_age = 34,
+    subject_race = c("white", "black", "hispanic"),
+    subject_sex = c("male", "female")
+  ) %>%
+  add_predictions(fit_q7, var = "log_odds_ratio") %>%
+  mutate(
+    pr_arrest = inv.logit(log_odds_ratio),
+    # male first so the colors match visual 4
+    subject_sex = fct_relevel(subject_sex, "male")
+  )
+
+df_q7_pred
+
+# visual 5
+df_q7_pred %>%
+  ggplot(aes(fct_reorder(subject_race, pr_arrest), pr_arrest)) +
+  geom_point(aes(color = subject_sex), size = 3) +
+  labs(
+    title = "Visual 5: Model probability of arrest at age 34",
+    x = "Subject race",
+    y = "Probability of arrest (fit_q7)",
+    color = "Subject sex"
+  )
 ```
 
 **Observations**:
 
 - Which `subject_race` level has the highest probability of being arrested, according to this model? Which has the lowest probability?
-  - (Your response here)
+  - Hispanic has the highest probability and white has the lowest. In the `fit_q7` table both race terms are positive, which means both have higher log-odds of arrest than white. `subject_racehispanic` (0.893) is larger than `subject_raceblack` (0.380).
+  - Visual 5 and the `df_q7_pred` table turn the model into probabilities for a 34 year old. For men, the probability of arrest is 0.0284 for white, 0.0410 for black, and 0.0667 for hispanic. A hispanic man has more than twice the model probability of a white man of the same age. The order is the same for women (0.0136, 0.0197, and 0.0325). This has to happen with this model. Each race term adds the same amount to the log-odds at every age and sex.
+  - The races are in the same order as the raw rates in Visual 3. Accounting for age and sex does not make the differences between races go away.
 - What could explain this difference in probabilities of arrest across race? List **multiple** possibilities.
-  - (Your response here)
+  - The groups could differ in how often something arrestable is found during the stop, like drugs or weapons in the car.
+  - Officers could search some groups more often. A search gives more chances to find something that leads to an arrest.
+  - The stops could happen in different places. If the counties with more arrests also have more black and hispanic drivers, race and arrest would be linked through location.
+  - The reasons for the stops could differ between groups, like speeding compared to a seat belt stop.
+  - Officers could be biased in deciding whom to arrest.
 - Look at the set of variables in the dataset; do any of the columns relate to a potential explanation you listed?
-  - (Your response here)
+  - Yes. `contraband_found` and the `contraband_drugs`, `contraband_weapons`, `contraband_alcohol`, and `contraband_other` columns relate to whether something arrestable was found. `search_conducted` and `search_basis` relate to searches. `county_name` and `location` relate to where the stop happened. `reason_for_stop` relates to why the driver was stopped. The q2 summary shows it is NA for 1,659,589 stops, about half of them.
+  - No column measures officer bias directly. There is also no column for the officer. I can't check whether a few officers make most of the arrests.
 
 One way we can explain differential arrest rates is to include some measure indicating the presence of an arrestable offense. We'll do this in a particular way in the next task.
 
@@ -182,21 +387,165 @@ One way we can explain differential arrest rates is to include some measure indi
 ```{r q8-task}
 ## TODO: Repeat the modeling above, but control for whether contraband was found
 ## during the police stop
+fit_q8 <-
+  glm(
+    formula = arrest_made ~
+      subject_age + subject_race + subject_sex + contraband_found,
+    data = df_model,
+    family = "binomial"
+  )
+
 fit_q8 %>% tidy()
+```
+
+```{r q8-searched}
+# contraband_found is only filled in when a search happened
+df_model %>%
+  group_by(search_conducted) %>%
+  summarize(
+    stops = n(),
+    contraband_recorded = sum(!is.na(contraband_found))
+  )
+
+# the q7 model again, but fit only on the stops where contraband was recorded
+fit_q8_searched <-
+  glm(
+    formula = arrest_made ~ subject_age + subject_race + subject_sex,
+    data = df_model %>% filter(!is.na(contraband_found)),
+    family = "binomial"
+  )
+
+fit_q8_searched %>% tidy()
+```
+
+```{r q8-compare}
+# race terms from the three models side by side
+df_race_terms <-
+  bind_rows(
+    fit_q7 %>% tidy() %>% mutate(model = "q7 all stops"),
+    fit_q8_searched %>% tidy() %>% mutate(model = "searched stops"),
+    fit_q8 %>% tidy() %>% mutate(model = "q8 searched + contraband")
+  ) %>%
+  filter(str_detect(term, "subject_race")) %>%
+  select(model, term, estimate, std.error) %>%
+  # rough interval of estimate plus or minus 1.96 standard errors
+  mutate(
+    lower = estimate - 1.96 * std.error,
+    upper = estimate + 1.96 * std.error
+  )
+
+df_race_terms
+
+# visual 6
+df_race_terms %>%
+  mutate(
+    model = fct_relevel(
+      model,
+      "q7 all stops",
+      "searched stops",
+      "q8 searched + contraband"
+    ),
+    term = str_remove(term, "subject_race")
+  ) %>%
+  ggplot(aes(model, estimate, color = term)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_line(aes(group = term)) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.1) +
+  geom_point(size = 3) +
+  labs(
+    title = "Visual 6: Race terms (compared to white) in each model",
+    x = "Model",
+    y = "Estimate (log-odds)",
+    color = "Subject race"
+  )
 ```
 
 **Observations**:
 
 - How does controlling for found contraband affect the `subject_race` terms in the model?
-  - (Your response here)
+  - Going from `fit_q7` to `fit_q8`, both race terms get much closer to 0. The dashed line at 0 in Visual 6 is where a group has the same log-odds as white subjects. In Visual 6 and the `df_race_terms` table, `subject_raceblack` goes from 0.380 to -0.0511. `subject_racehispanic` goes from 0.893 to 0.221.
+  - This drop does not come from the contraband term. The `q8-searched` table shows `contraband_found` is only recorded for the 53,799 searched stops, out of 3,218,856 stops in `df_model`. The model drops rows with NA. This means `fit_q8` only uses searched stops.
+  - To separate the two, I fit the `fit_q7` model again on only the searched stops (`fit_q8_searched`). In Visual 6, the whole drop happens between "q7 all stops" and "searched stops", before contraband is added. Adding contraband then moves both terms up a little. The black term goes from -0.0767 to -0.0511, a bit closer to 0. The hispanic term goes from 0.163 to 0.221, a bit farther from 0. Among searched stops, controlling for contraband makes the hispanic gap slightly bigger.
+  - The `lower` and `upper` columns in the `df_race_terms` table are the estimate plus or minus 1.96 times the std.error. They are the error bars in Visual 6. For `fit_q8`, the hispanic interval goes from about 0.174 to 0.267 and does not include 0. Among searched stops with the same age, sex, and contraband result, hispanic subjects still have higher log-odds of arrest than white subjects. The black interval goes from about -0.104 to 0.002 and includes 0. I can't say black and white subjects in those stops are arrested at different rates.
+  - `contraband_foundTRUE` is 0.609 in the `fit_q8` table. Among searched stops, finding contraband goes with higher log-odds of arrest.
 - What does the *finding of contraband* tell us about the stop? What does it *not* tell us about the stop?
-  - (Your response here)
+  - It tells us the officer searched the car and found contraband, like drugs or weapons. That can give the officer a reason to arrest.
+  - It does not tell us why the driver was stopped, why the officer decided to search, or whether the search was fair. On its own, `contraband_found` does not say what was found. The data has `contraband_drugs`, `contraband_weapons`, `contraband_alcohol`, and `contraband_other` columns for the type. No column says how much was found. It also says nothing about the 3,165,057 stops with no search in the `q8-searched` table, about 98% of the stops. Those drivers might or might not have had contraband.
+  - Since `fit_q8` only uses searched stops, it can't tell us about arrests in most stops. It also can't tell us whether black and hispanic drivers were more likely to be searched in the first place. I look at that in q9.
 
 ### __q9__ Go deeper: Pose at least one more question about the data and fit at least one more model in support of answering that question.
+
+```{r q9-rates}
+df_search <-
+  df_model %>%
+  group_by(subject_race) %>%
+  summarize(
+    stops = n(),
+    searches = sum(search_conducted),
+    search_rate = mean(search_conducted),
+    contraband_rate = mean(contraband_found, na.rm = TRUE)
+  )
+
+df_search
+
+# visual 7: races ordered by search rate in both panels
+df_search %>%
+  mutate(subject_race = fct_reorder(subject_race, search_rate)) %>%
+  pivot_longer(
+    cols = c(search_rate, contraband_rate),
+    names_to = "measure",
+    values_to = "rate"
+  ) %>%
+  mutate(
+    measure = if_else(
+      measure == "search_rate",
+      "search_rate (out of all stops)",
+      "contraband_rate (out of searched stops)"
+    ),
+    measure = fct_relevel(measure, "search_rate (out of all stops)")
+  ) %>%
+  ggplot(aes(subject_race, rate)) +
+  geom_col() +
+  facet_wrap(~measure, scales = "free_y") +
+  labs(
+    title = "Visual 7: Search rate and contraband rate by race",
+    x = "Subject race",
+    y = "Rate"
+  )
+```
+
+```{r q9-models}
+# chance of being searched, out of all stops
+fit_q9_search <-
+  glm(
+    formula = search_conducted ~ subject_age + subject_race + subject_sex,
+    data = df_model,
+    family = "binomial"
+  )
+
+fit_q9_search %>% tidy()
+
+# chance that a search finds contraband, out of searched stops
+fit_q9_contraband <-
+  glm(
+    formula = contraband_found ~ subject_age + subject_race + subject_sex,
+    data = df_model %>% filter(search_conducted),
+    family = "binomial"
+  )
+
+fit_q9_contraband %>% tidy()
+```
 
 **Observations**:
 
 - Document your question and findings
+  - My question is whether black and hispanic drivers are searched more often than white drivers. I also wanted to know whether contraband is found as often when they are searched.
+  - Yes, black and hispanic drivers are searched more often. In Visual 7 and the `df_search` table, the search rate is 0.0136 for white drivers, 0.0240 for black drivers, and 0.0324 for hispanic drivers. Hispanic drivers are searched more than twice as often as white drivers.
+  - No, contraband is found less often when black and hispanic drivers are searched. The contraband rate only counts searched stops. In the `contraband_rate` panel of Visual 7 and the `df_search` table, it is 0.519 for white drivers, 0.484 for black drivers, and 0.445 for hispanic drivers. The order is the opposite of the `search_rate` panel.
+  - The models agree with Visual 7 for drivers of the same age and sex. In the `fit_q9_search` table, `subject_raceblack` (0.461) and `subject_racehispanic` (0.685) are positive. Both groups have higher log-odds of being searched than white drivers. In the `fit_q9_contraband` table, both terms are negative (-0.191 and -0.360). Their searches have lower log-odds of finding contraband.
+  - None of these four race terms are close to 0 compared to their std.error. In both tables the `statistic` column (estimate divided by std.error) is above 7 or below -7 for every race term. An interval of the estimate plus or minus 1.96 times the std.error would not include 0 for any of them.
+  - If officers needed the same amount of evidence to search everyone, I would expect searches of black and hispanic drivers to find contraband about as often as searches of white drivers. The lower rate suggests officers may search black and hispanic drivers with less evidence.
+  - I can't be sure of this from these models. They only include age, sex, and race. The groups could be stopped in different places or searched for different reasons. Adding `county_name` to both models would show whether the gaps stay when comparing drivers in the same county. Adding `search_basis` to the contraband model would show whether the gap in contraband found stays for the same type of search. `search_basis` describes why a search happened, which means it only applies to searched stops. It can't go in the search model. The data also only covers the Massachusetts State Police from 2007 to 2015. These results might not hold for other police departments or years.
 
 ## Further Reading
 <!-- -------------------------------------------------- -->
